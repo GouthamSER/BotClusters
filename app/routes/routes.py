@@ -679,7 +679,7 @@ def health_check():
     return jsonify({
         "status": "healthy",
         "service": "BotClusters",
-        "version": "8.1",
+        "version": "8.2",
         "timestamp": datetime.now(timezone.utc).isoformat()
     }), 200
 

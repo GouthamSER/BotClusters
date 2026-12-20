@@ -1,4 +1,4 @@
-## 🎓 ***BotClusters v8.1***
+## 🎓 ***BotClusters v8.2***
 
 > **Maintainer:** [Goutham Josh](https://github.com/GouthamJosh)  
 > **Original Developer / Contributor:** [MysteryDemon](https://github.com/mysterydemon)
@@ -133,6 +133,13 @@ Have you encountered the problem where you have to host resource-efficient Teleg
 * Dotted module run commands (`pkg.sub.main`) are no longer cut to `pkg`.
 * Settings save is all-or-nothing: an invalid value no longer leaves earlier fields half-saved.
 * Graceful shutdown no longer crashes on a changing process list; stale *Installing…* badges clear at boot immediately.
+
+## 🆕 ***What changed in 8.2***
+* 🐹 **Go support**: run Go bots (`go:1.22`, `go:1.24`, `go:latest`). `run_command` is the package to build (`.`, `main.go`, `./cmd/bot`) or `go run .`.
+* Go bots are rebuilt on every start/restart (`go build` + exec), so Pull, rollback, cron and webhook restarts always run the newest code.
+* `go mod download` runs at setup and when `go.mod` / `go.sum` change (Pull, rollback, *Reinstall dependencies*). Compile errors show as *Setup failed*.
+* Dashboard: new **Go** runtime + version selector, 🐹 Go badge on bot cards. Auto-detected from `go.mod`, `.go` files or a `go ...` command.
+* Docker image now ships Go 1.22 and 1.24 (`go1.22`, `go1.24` shims).
 
 ## 🆕 ***What changed in 8.1 (bug-fix release)***
 * Live dashboard updates work again (`broadcast=` socket error fixed).
