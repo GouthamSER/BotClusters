@@ -191,6 +191,7 @@
                         <select id="form-runtime" onchange="handleRuntimeChange()">
                             <option value="python">🐍 Python</option>
                             <option value="node">🟩 Node.js</option>
+                            <option value="go">🐹 Go</option>
                         </select>
                     </div>
                     <div class="form-group" id="group-python-ver">
@@ -208,6 +209,14 @@
                             <option value="22" selected>Node.js 22 (Latest / Active LTS)</option>
                             <option value="20">Node.js 20 (Maintenance LTS)</option>
                             <option value="latest">Node.js Latest</option>
+                        </select>
+                    </div>
+                    <div class="form-group" id="group-go-ver" style="display: none;">
+                        <label for="form-go-ver">Go Version</label>
+                        <select id="form-go-ver">
+                            <option value="1.24" selected>Go 1.24 (Latest)</option>
+                            <option value="1.22">Go 1.22</option>
+                            <option value="latest">Go Latest</option>
                         </select>
                     </div>
                 </div>

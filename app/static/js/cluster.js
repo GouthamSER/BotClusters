@@ -373,7 +373,9 @@ function createBotCard(p) {
 
     const displayName = escapeHtml(p.name.replace(/_/g, ' '));
     const slotTag = p.slot ? `<span class="bot-slot-tag">${escapeHtml(p.slot)}</span>` : '';
-    const runtimeBadge = p.runtime === 'node'
+    const runtimeBadge = p.runtime === 'go'
+        ? `<span class="bot-slot-tag" style="background: rgba(0, 173, 216, 0.15); color: #22d3ee; border-color: rgba(0, 173, 216, 0.3);">🐹 Go ${escapeHtml(p.runtime_version || p.go_version || '1.24')}</span>`
+        : p.runtime === 'node'
         ? `<span class="bot-slot-tag" style="background: rgba(34, 197, 94, 0.15); color: #4ade80; border-color: rgba(34, 197, 94, 0.3);">🟩 Node ${escapeHtml(p.runtime_version || p.node_version || '22')}</span>`
         : `<span class="bot-slot-tag" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8; border-color: rgba(56, 189, 248, 0.3);">🐍 Python ${escapeHtml(p.python_version || p.runtime_version || '3.10')}</span>`;
 
@@ -591,43 +593,26 @@ function handleRuntimeChange(resetCmd = true) {
     const runtime = runtimeEl ? runtimeEl.value : 'python';
     const pyGroup = document.getElementById('group-python-ver');
     const nodeGroup = document.getElementById('group-node-ver');
+    const goGroup = document.getElementById('group-go-ver');
     const cmdInput = document.getElementById('form-run-cmd');
     const datalist = document.getElementById('cmd-presets');
 
-    if (runtime === 'node') {
-        if (pyGroup) pyGroup.style.display = 'none';
-        if (nodeGroup) nodeGroup.style.display = 'flex';
-        if (datalist) {
-            datalist.innerHTML = `
-                <option value="index.js">
-                <option value="bot.js">
-                <option value="npm start">
-                <option value="npm run dev">
-                <option value="start.sh">
-            `;
-        }
-        if (cmdInput) {
-            cmdInput.placeholder = 'index.js';
-            if (resetCmd && (cmdInput.value === 'bot.py' || !cmdInput.value)) {
-                cmdInput.value = 'index.js';
-            }
-        }
-    } else {
-        if (pyGroup) pyGroup.style.display = 'flex';
-        if (nodeGroup) nodeGroup.style.display = 'none';
-        if (datalist) {
-            datalist.innerHTML = `
-                <option value="bot.py">
-                <option value="main.py">
-                <option value="app.py">
-                <option value="start.sh">
-            `;
-        }
-        if (cmdInput) {
-            cmdInput.placeholder = 'bot.py';
-            if (resetCmd && (cmdInput.value === 'index.js' || !cmdInput.value)) {
-                cmdInput.value = 'bot.py';
-            }
+    const cfg = {
+        python: { def: 'bot.py', presets: ['bot.py', 'main.py', 'app.py', 'start.sh'] },
+        node:   { def: 'index.js', presets: ['index.js', 'bot.js', 'npm start', 'npm run dev', 'start.sh'] },
+        go:     { def: '.', presets: ['.', 'main.go', './cmd/bot', 'go run .', 'start.sh'] },
+    };
+    const c = cfg[runtime] || cfg.python;
+
+    if (pyGroup) pyGroup.style.display = runtime === 'python' ? 'flex' : 'none';
+    if (nodeGroup) nodeGroup.style.display = runtime === 'node' ? 'flex' : 'none';
+    if (goGroup) goGroup.style.display = runtime === 'go' ? 'flex' : 'none';
+    if (datalist) datalist.innerHTML = c.presets.map(v => `<option value="${v}">`).join('');
+    if (cmdInput) {
+        cmdInput.placeholder = c.def;
+        const defaults = Object.values(cfg).map(x => x.def);
+        if (resetCmd && (!cmdInput.value || defaults.includes(cmdInput.value))) {
+            cmdInput.value = c.def;
         }
     }
 }
@@ -649,6 +634,7 @@ function openAddBotModal() {
     if (document.getElementById('form-runtime')) document.getElementById('form-runtime').value = 'python';
     if (document.getElementById('form-py-ver')) document.getElementById('form-py-ver').value = '3.10';
     if (document.getElementById('form-node-ver')) document.getElementById('form-node-ver').value = '22';
+    if (document.getElementById('form-go-ver')) document.getElementById('form-go-ver').value = '1.24';
     handleRuntimeChange(false);
 
     const envContainer = document.getElementById('env-rows-container');
@@ -683,9 +669,12 @@ function openEditBotModal(slot) {
             document.getElementById('form-run-cmd').value = b.run_command || 'bot.py';
             document.getElementById('form-cron').value = b.cron || '';
 
-            const isNode = b.runtime === 'node' || (b.python_version && String(b.python_version).toLowerCase().startsWith('node')) || Boolean(b.node_version);
-            if (document.getElementById('form-runtime')) document.getElementById('form-runtime').value = isNode ? 'node' : 'python';
-            if (isNode && document.getElementById('form-node-ver')) {
+            const isGo = b.runtime === 'go' || Boolean(b.go_version);
+            const isNode = !isGo && (b.runtime === 'node' || (b.python_version && String(b.python_version).toLowerCase().startsWith('node')) || Boolean(b.node_version));
+            if (document.getElementById('form-runtime')) document.getElementById('form-runtime').value = isGo ? 'go' : isNode ? 'node' : 'python';
+            if (isGo && document.getElementById('form-go-ver')) {
+                document.getElementById('form-go-ver').value = b.go_version || b.runtime_version || '1.24';
+            } else if (isNode && document.getElementById('form-node-ver')) {
                 document.getElementById('form-node-ver').value = b.node_version || b.runtime_version || '22';
             } else if (document.getElementById('form-py-ver')) {
                 document.getElementById('form-py-ver').value = b.python_version || b.runtime_version || '3.10';
@@ -753,6 +742,7 @@ function handleBotFormSubmit(e) {
     const runtime = document.getElementById('form-runtime') ? document.getElementById('form-runtime').value : 'python';
     const pyVer = document.getElementById('form-py-ver') ? document.getElementById('form-py-ver').value : '3.10';
     const nodeVer = document.getElementById('form-node-ver') ? document.getElementById('form-node-ver').value : '22';
+    const goVer = document.getElementById('form-go-ver') ? document.getElementById('form-go-ver').value : '1.24';
     const cron = document.getElementById('form-cron').value.trim() || null;
     const autoStart = document.getElementById('form-auto-start').checked;
 
@@ -770,9 +760,10 @@ function handleBotFormSubmit(e) {
         branch: branch,
         run_command: runCmd,
         runtime: runtime,
-        runtime_version: runtime === 'node' ? nodeVer : pyVer,
+        runtime_version: runtime === 'go' ? goVer : runtime === 'node' ? nodeVer : pyVer,
         python_version: runtime === 'python' ? pyVer : null,
         node_version: runtime === 'node' ? nodeVer : null,
+        go_version: runtime === 'go' ? goVer : null,
         cron: cron,
         env: env,
         auto_start: autoStart
@@ -815,9 +806,12 @@ function cloneBot(slot) {
             document.getElementById('form-run-cmd').value = b.run_command || 'bot.py';
             document.getElementById('form-cron').value = b.cron || '';
 
-            const isNode = b.runtime === 'node' || (b.python_version && String(b.python_version).toLowerCase().startsWith('node')) || Boolean(b.node_version);
-            if (document.getElementById('form-runtime')) document.getElementById('form-runtime').value = isNode ? 'node' : 'python';
-            if (isNode && document.getElementById('form-node-ver')) {
+            const isGo = b.runtime === 'go' || Boolean(b.go_version);
+            const isNode = !isGo && (b.runtime === 'node' || (b.python_version && String(b.python_version).toLowerCase().startsWith('node')) || Boolean(b.node_version));
+            if (document.getElementById('form-runtime')) document.getElementById('form-runtime').value = isGo ? 'go' : isNode ? 'node' : 'python';
+            if (isGo && document.getElementById('form-go-ver')) {
+                document.getElementById('form-go-ver').value = b.go_version || b.runtime_version || '1.24';
+            } else if (isNode && document.getElementById('form-node-ver')) {
                 document.getElementById('form-node-ver').value = b.node_version || b.runtime_version || '22';
             } else if (document.getElementById('form-py-ver')) {
                 document.getElementById('form-py-ver').value = b.python_version || b.runtime_version || '3.10';

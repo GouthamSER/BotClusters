@@ -237,6 +237,85 @@ def get_node_bin(version: Optional[str] = "22", bin_name: str = "node") -> str:
     return bin_name
 
 
+def get_go_bin(version: Optional[str] = "1.24", bin_name: str = "go") -> str:
+    """
+    Find the `go` binary for a version ('1.22', '1.24', 'latest').
+    Checks versioned shims (go1.22), /usr/local/go<ver>/bin, then system PATH.
+    """
+    v_str = str(version or "").strip().lower().replace("go", "").lstrip(":-_ ")
+    m = re.match(r"^(\d+\.\d+)", v_str)
+    mm = m.group(1) if m else ""
+
+    if mm:
+        shim = shutil.which(f"{bin_name}{mm}") or shutil.which(f"{bin_name}{mm}.exe")
+        if shim:
+            return shim
+        cand = Path(f"/usr/local/go{mm}/bin/{bin_name}")
+        if cand.exists():
+            return cand.as_posix()
+    elif v_str in ("", "latest"):
+        cand = Path(f"/usr/local/go/bin/{bin_name}")
+        if cand.exists():
+            return cand.as_posix()
+
+    sys_bin = shutil.which(bin_name)
+    if sys_bin:
+        return sys_bin
+    for fallback in (f"/usr/local/go/bin/{bin_name}", f"/usr/lib/go/bin/{bin_name}"):
+        if Path(fallback).exists():
+            return fallback
+    return bin_name
+
+
+def go_env(bot_dir: Path, go_version: Optional[str] = None, base: Optional[dict] = None) -> dict:
+    """Env vars for go: PATH with the right toolchain, shared module/build cache."""
+    env = dict(base if base is not None else os.environ)
+    go_dir = Path(get_go_bin(go_version, 'go')).parent.as_posix()
+    cache_root = (APP_BASE_DIR / ".go").as_posix()
+    env["PATH"] = f"{go_dir}:{env.get('PATH', '/usr/local/bin:/usr/bin:/bin')}"
+    env.setdefault("GOPATH", f"{cache_root}/path")
+    env.setdefault("GOCACHE", f"{cache_root}/cache")
+    env.setdefault("GOFLAGS", "-buildvcs=false")
+    return env
+
+
+def _go_target(run_cmd: str, bot_dir: Path) -> tuple:
+    """Split a Go run_command into (build_target, args). Returns (None, args) for `go ...` commands."""
+    parts = shlex.split((run_cmd or "").strip() or ".", posix=True)
+    first, rest = parts[0], parts[1:]
+    if first == "go":
+        return None, parts[1:]
+    return first, rest
+
+
+def build_go_binary(bot_dir: Path, run_cmd: str, go_version: Optional[str] = None) -> str:
+    """go mod download + go build. Returns build output. Raises with the real compiler error."""
+    target, _ = _go_target(run_cmd, bot_dir)
+    if target is None:
+        return "go run command - built at start"
+    env = go_env(bot_dir, go_version)
+    go_bin = get_go_bin(go_version, 'go')
+    Path(env["GOPATH"]).mkdir(parents=True, exist_ok=True)
+    if (bot_dir / "go.mod").exists():
+        _run([go_bin, "mod", "download"], cwd=str(bot_dir), env=env, timeout=1800)
+    out = (bot_dir / GO_BIN_NAME).as_posix()
+    res = _run([go_bin, "build", "-o", out, target], cwd=str(bot_dir), env=env, timeout=1800)
+    return (res.stdout or "")[-2000:]
+
+
+def install_go_dependencies(bot_dir: Path, go_version: Optional[str] = None) -> str:
+    """Download modules (go.mod) - used by 'reinstall dependencies'."""
+    if not (bot_dir / "go.mod").exists():
+        return "No go.mod"
+    env = go_env(bot_dir, go_version)
+    Path(env["GOPATH"]).mkdir(parents=True, exist_ok=True)
+    res = _run([get_go_bin(go_version, 'go'), "mod", "download"], cwd=str(bot_dir), env=env, timeout=1800)
+    return (res.stdout or "")[-2000:]
+
+
+GO_BIN_NAME = ".botbin"
+
+
 def _run(cmd, **kw):
     """subprocess.run that raises RuntimeError with the real stderr (not just 'exit status 1')."""
     res = subprocess.run(cmd, capture_output=True, text=True, **kw)
@@ -296,7 +375,7 @@ def build_run_command(run_cmd: str, bot_dir: Path, exec_bin: str, runtime: str =
     q = shlex.quote
     cmd_str = (run_cmd or "").strip()
     if not cmd_str:
-        cmd_str = "index.js" if runtime == "node" else "bot.py"
+        cmd_str = "index.js" if runtime == "node" else "." if runtime == "go" else "bot.py"
 
     parts = shlex.split(cmd_str, posix=True)
     first, rest = parts[0], parts[1:]
@@ -304,6 +383,18 @@ def build_run_command(run_cmd: str, bot_dir: Path, exec_bin: str, runtime: str =
     # Shell script execution is universal
     if first.endswith(".sh"):
         return " ".join(["bash", q((bot_dir / first).as_posix())] + [q(x) for x in rest])
+
+    if runtime == "go":
+        # Rebuild on every (re)start: pull/rollback/restart always run the latest code (build cache = fast no-op).
+        go_bin = exec_bin or get_go_bin(node_version, 'go')
+        target, args = _go_target(cmd_str, bot_dir)
+        if target is None:                       # explicit `go run ...` / `go build ...`
+            return " ".join([q(go_bin)] + [q(x) for x in args])
+        out = (bot_dir / GO_BIN_NAME).as_posix()
+        script = f"{q(go_bin)} build -o {q(out)} {q(target)} && exec {q(out)}"
+        if args:
+            script += " " + " ".join(q(x) for x in args)
+        return f"bash -c {q(script)}"
 
     if runtime == "node":
         node_bin = exec_bin or get_node_bin(node_version, 'node')
@@ -405,6 +496,14 @@ def prepare_bot_environment(cluster: dict, force_reclone: bool = False) -> tuple
         node_bin = get_node_bin(node_version, 'node')
         return bot_dir, build_run_command(run_cmd or 'index.js', bot_dir, node_bin, runtime="node", node_version=node_version)
 
+    if runtime == "go":
+        go_version = r_ver or cluster.get("go_version") or "1.24"
+        run_cmd = run_cmd or '.'
+        logger.info(f"Building Go bot {bot_name} (Go {go_version})...")
+        build_go_binary(bot_dir, run_cmd, go_version)
+        go_bin = get_go_bin(go_version, 'go')
+        return bot_dir, build_run_command(run_cmd, bot_dir, go_bin, runtime="go", node_version=go_version)
+
     # Default: Python
     python_version = r_ver or cluster.get("python_version")
     if (bot_dir / 'requirements.txt').exists() and (not venv_dir.exists() or _deps_stale(bot_dir, 'requirements.txt', venv_dir)):
@@ -457,6 +556,13 @@ def write_supervisor_config_file(cluster: dict, command: str, autostart: bool = 
         nm_bin = (bot_dir / "node_modules" / ".bin").as_posix()
         curr_path = env_copy.get("PATH", "/usr/local/bin:/usr/bin:/bin")
         env_copy["PATH"] = f"{nm_bin}:{node_dir}:{curr_path}"
+
+    if runtime == "go":
+        gv = cluster.get("go_version") or cluster.get("runtime_version")
+        genv = go_env(bot_dir, gv, base={"PATH": env_copy.get("PATH", "/usr/local/bin:/usr/bin:/bin")})
+        for k in ("PATH", "GOPATH", "GOCACHE", "GOFLAGS"):
+            if k == "PATH" or k not in env_copy:
+                env_copy[k] = genv[k]
 
     env_vars = _supervisor_env_string(env_copy)
 
@@ -515,6 +621,8 @@ def _fallback_start(process_name: str) -> Dict[str, Any]:
     env = os.environ.copy()
     for k, v in (match.get('env') or {}).items():
         env[str(k)] = str(v)
+    if match.get("runtime") == "go":
+        env = go_env(bot_dir, match.get("go_version") or match.get("runtime_version"), base=env)
 
     with open(SUPERVISOR_LOG_DIR / f"{name}_out.log", "ab") as out_f, \
          open(SUPERVISOR_LOG_DIR / f"{name}_err.log", "ab") as err_f:

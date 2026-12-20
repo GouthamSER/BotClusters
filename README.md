@@ -27,6 +27,7 @@ Have you encountered the problem where you have to host resource-efficient Teleg
 - 🎛️ **Cloud & Cross-Platform Integration**: *Ready for Render, Koyeb, Heroku, Docker, Codespaces, and standalone local environments*
 - 🐍 **Multi-Python Support**: *Supports specific Python versions (`3.10` to `3.13`, as installed in the Docker image)*
 - 🟩 **Node.js Support**: *Run Node.js bots (`node:20`, `node:22`, `node:latest`) with automatic `npm install`*
+- 🐹 **Go Support**: *Run Go bots (`go:1.22`, `go:1.24`, `go:latest`) - auto `go mod download` + `go build` on every start/restart*
 
 ---
 
@@ -46,7 +47,7 @@ Have you encountered the problem where you have to host resource-efficient Teleg
 | `branch` | Repository branch name | ✅ |
 | `run_command` | Bot execution command (`bot.py`, `main.py`, `start.sh`) | ✅ |
 | `env` | Environment variables dictionary | ❌ |
-| `runtime_version` | Python version (`3.10`–`3.13`) or Node.js (`node:20`, `node:22`, `node:latest`) | ❌ |
+| `runtime_version` | Python version (`3.10`–`3.13`), Node.js (`node:20`, `node:22`, `node:latest`) or Go (`go:1.22`, `go:1.24`, `go:latest`) | ❌ |
 | `cron` | Auto-restart cron schedule, e.g. `0 */6 * * *` (7th item; use `null` as 6th item to skip the version; or set it in the bot form) | ❌ |
 
 ---
@@ -82,6 +83,11 @@ Have you encountered the problem where you have to host resource-efficient Teleg
 * **For Node.js Bots:**
 ```json
 ["bot04", "https://github.com/exampleuser/nodebot.git", "main", "index.js", {"BOT_TOKEN": "123:ABC"}, "node:22"]
+```
+
+* **For Go Bots** (`run_command` = package to build: `.`, `main.go`, `./cmd/bot`, or `go run .`):
+```json
+["bot06", "https://github.com/exampleuser/gobot.git", "main", ".", {"BOT_TOKEN": "123:ABC"}, "go:1.24"]
 ```
 
 * **For Module Entry Points (`python -m`):**
@@ -148,7 +154,7 @@ Have you encountered the problem where you have to host resource-efficient Teleg
 * ⧉ **Clone bot**: copy a bot's settings into a new one.
 
 ## 📝 ***Notes***
-* Bots can be Python, Node.js, or bash scripts.
+* Bots can be Python, Node.js, Go, or bash scripts.
 * It is not compulsory to set a Python version; only set it if your bot specifically requires an older/newer interpreter.
 * Keep your tokens and sensitive information secure in `cluster.env`. **Never commit a real `cluster.env`** - add it to `.gitignore`.
 * If your bot needs additional system or pip packages, define them in `install.sh`.

@@ -50,7 +50,7 @@ from app.utils.process_manager import (
     get_system_metrics, get_process_resource_usage,
     has_supervisorctl, prepare_bot_environment,
     write_supervisor_config_file, remove_supervisor_config,
-    install_requirements, install_node_dependencies, get_venv_bin, _supervisor_env_string,
+    install_requirements, install_node_dependencies, install_go_dependencies, get_venv_bin, _supervisor_env_string,
     _fallback_start, _fallback_stop, _fallback_status,
     _DEV_PROCESSES
 )
@@ -434,6 +434,7 @@ def _cfg_fields(cfg):
         "runtime_display": cfg.get("runtime_display", ""),
         "python_version": cfg.get("python_version", ""),
         "node_version": cfg.get("node_version", ""),
+        "go_version": cfg.get("go_version", ""),
         "cron": cfg.get("cron") or "",
     }
 
@@ -914,6 +915,7 @@ def validate_bot_payload(data, existing_names=()):
     runtime_version = (str(data.get('runtime_version') or '').strip()) or None
     python_version = (str(data.get('python_version') or '').strip()) or None
     node_version = (str(data.get('node_version') or '').strip()) or None
+    go_version = (str(data.get('go_version') or '').strip()) or None
 
     err = validate_bot_name(bot_name, existing_names) or validate_git_url(git_url)
     if err:
@@ -931,7 +933,10 @@ def validate_bot_payload(data, existing_names=()):
 
     # Determine runtime
     if not runtime:
-        if node_version or (python_version and str(python_version).lower().startswith("node")):
+        if go_version or (python_version and str(python_version).lower().startswith("go")) \
+                or run_command.startswith("go ") or run_command.endswith(".go"):
+            runtime = "go"
+        elif node_version or (python_version and str(python_version).lower().startswith("node")):
             runtime = "node"
         elif any(run_command.startswith(x) for x in ("node ", "npm ", "npx ", "yarn ", "pnpm ")) or run_command.endswith((".js", ".mjs", ".cjs", ".ts")):
             runtime = "node"
@@ -939,9 +944,18 @@ def validate_bot_payload(data, existing_names=()):
             runtime = "python"
 
     if not run_command:
-        run_command = "index.js" if runtime == "node" else "bot.py"
+        run_command = "index.js" if runtime == "node" else "." if runtime == "go" else "bot.py"
 
-    if runtime == "node":
+    if runtime == "go":
+        g_ver = go_version or runtime_version or "1.24"
+        g_ver = re.sub(r"^(go|golang)[\s:\-_]*", "", g_ver, flags=re.IGNORECASE).strip() or "1.24"
+        if g_ver != "latest" and not re.match(r"^\d+\.\d+(\.\d+)?$", g_ver):
+            return None, "Go version must look like 1.22, 1.24, or latest"
+        go_version = g_ver
+        python_version = None
+        node_version = None
+        r_version = go_version
+    elif runtime == "node":
         n_ver = node_version or runtime_version
         if not n_ver and python_version and str(python_version).lower().startswith("node"):
             n_ver = re.sub(r"^node[\s:\-_]*", "", python_version, flags=re.IGNORECASE).strip()
@@ -958,6 +972,7 @@ def validate_bot_payload(data, existing_names=()):
             return None, "Python version must look like 3.10, 3.11, 3.12, or 3.13"
         python_version = py_ver
         node_version = None
+        go_version = None
         r_version = python_version or "3.10"
 
     if cron:
@@ -974,6 +989,7 @@ def validate_bot_payload(data, existing_names=()):
         "runtime_version": r_version,
         "python_version": python_version,
         "node_version": node_version,
+        "go_version": go_version,
         "cron": cron,
     }, None
 
@@ -1037,6 +1053,7 @@ def api_update_bot(slot):
             "runtime_version": data.get('runtime_version', existing.get('runtime_version')),
             "python_version": data.get('python_version', existing.get('python_version')),
             "node_version": data.get('node_version', existing.get('node_version')),
+            "go_version": data.get('go_version', existing.get('go_version')),
             "cron": data.get('cron', existing.get('cron')),
         }
         others = [c['bot_name'] for c in clusters if c['slot'].upper() != slot.upper()]
@@ -1051,7 +1068,8 @@ def api_update_bot(slot):
         runtime_changed = (new.get('runtime') != existing.get('runtime')) or \
                           (new.get('runtime_version') != existing.get('runtime_version')) or \
                           ((new.get('python_version') or '') != (existing.get('python_version') or '')) or \
-                          ((new.get('node_version') or '') != (existing.get('node_version') or ''))
+                          ((new.get('node_version') or '') != (existing.get('node_version') or '')) or \
+                          ((new.get('go_version') or '') != (existing.get('go_version') or ''))
 
         was_running = get_process_state(old_name) == "RUNNING"
 
@@ -1136,7 +1154,9 @@ def _deps_job(safe_name, bot_dir, label="requirements.txt changed - installing d
     was_running = get_process_state(safe_name) == "RUNNING"
 
     def work():
-        if bot.get("runtime") == "node":
+        if bot.get("runtime") == "go":
+            install_go_dependencies(bot_dir, bot.get("go_version"))
+        elif bot.get("runtime") == "node":
             install_node_dependencies(bot_dir, bot.get("node_version"))
         elif (bot_dir / 'venv').exists():
             _pip_install(bot_dir, bot.get("python_version"))
@@ -1162,7 +1182,7 @@ def pull_core(safe_name):
         return {"status": "error", "message": "Bot repository is not cloned yet - start the bot once first"}, 404
     try:
         before = _git(bot_dir, "rev-parse", "HEAD").stdout.strip()
-        req_before = (_file_hash(bot_dir / "requirements.txt"), _file_hash(bot_dir / "package.json"))
+        req_before = (_file_hash(bot_dir / "requirements.txt"), _file_hash(bot_dir / "package.json"), _file_hash(bot_dir / "go.mod"), _file_hash(bot_dir / "go.sum"))
         res = _git(bot_dir, "pull", "--ff-only")
         output = mask_url((res.stdout + "\n" + res.stderr).strip())
         if res.returncode != 0:
@@ -1175,7 +1195,7 @@ def pull_core(safe_name):
             return {"status": "success", "git_output": output, "restarted": False,
                     "message": f"{safe_name} is already up to date."}, 200
 
-        deps_changed = (_file_hash(bot_dir / "requirements.txt"), _file_hash(bot_dir / "package.json")) != req_before
+        deps_changed = (_file_hash(bot_dir / "requirements.txt"), _file_hash(bot_dir / "package.json"), _file_hash(bot_dir / "go.mod"), _file_hash(bot_dir / "go.sum")) != req_before
         if deps_changed:
             _deps_job(safe_name, bot_dir)
             restarted = "after dependency install"
@@ -1235,12 +1255,12 @@ def api_bot_rollback(process_name):
     if not (bot_dir / '.git').exists():
         return jsonify({"status": "error", "message": "Bot repository is not cloned yet"}), 404
     try:
-        req_before = (_file_hash(bot_dir / "requirements.txt"), _file_hash(bot_dir / "package.json"))
+        req_before = (_file_hash(bot_dir / "requirements.txt"), _file_hash(bot_dir / "package.json"), _file_hash(bot_dir / "go.mod"), _file_hash(bot_dir / "go.sum"))
         res = _git(bot_dir, "reset", "--hard", commit, timeout=60)
         if res.returncode != 0:
             return jsonify({"status": "error", "message": mask_url((res.stderr or res.stdout).strip()[-300:])}), 500
         invalidate_git_cache(bot_dir)
-        if (_file_hash(bot_dir / "requirements.txt"), _file_hash(bot_dir / "package.json")) != req_before:
+        if (_file_hash(bot_dir / "requirements.txt"), _file_hash(bot_dir / "package.json"), _file_hash(bot_dir / "go.mod"), _file_hash(bot_dir / "go.sum")) != req_before:
             _deps_job(safe_name, bot_dir, "Rolled back - reinstalling dependencies…")
         else:
             restart_if_running(safe_name)
@@ -1293,8 +1313,8 @@ def api_bot_rebuild_venv(process_name):
             return bad_name_response()
         safe_name = process_name.replace(' ', '_')
         bot_dir = APP_BASE_DIR / safe_name
-        if not ((bot_dir / "requirements.txt").exists() or (bot_dir / "package.json").exists()):
-            return jsonify({"status": "error", "message": "No requirements.txt or package.json found in bot directory"}), 400
+        if not any((bot_dir / f).exists() for f in ("requirements.txt", "package.json", "go.mod")):
+            return jsonify({"status": "error", "message": "No requirements.txt, package.json or go.mod found in bot directory"}), 400
         started = _deps_job(safe_name, bot_dir, "Reinstalling dependencies…")
         broadcast_status_update()
         return jsonify({"status": "success",

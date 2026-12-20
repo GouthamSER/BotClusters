@@ -46,6 +46,20 @@ RUN curl -fsSL https://raw.githubusercontent.com/tj/n/master/bin/n -o /usr/local
     && ln -sf "$(n which 22 | sed 's#/node$#/npx#')" /usr/local/bin/npx22 \
     && n 22
 
+# Install Go toolchains (1.22 and 1.24). `go1.22` / `go1.24` shims; /usr/local/go = latest (1.24)
+RUN set -eux; \
+    ARCH="$(dpkg --print-architecture)"; \
+    for v in 1.22.12 1.24.0; do \
+        mm="${v%.*}"; \
+        curl -fsSL "https://go.dev/dl/go${v}.linux-${ARCH}.tar.gz" -o /tmp/go.tgz; \
+        mkdir -p "/usr/local/go${mm}"; \
+        tar -xzf /tmp/go.tgz -C "/usr/local/go${mm}" --strip-components=1; \
+        ln -sf "/usr/local/go${mm}/bin/go" "/usr/local/bin/go${mm}"; \
+    done; \
+    rm -f /tmp/go.tgz; \
+    ln -sfn /usr/local/go1.24 /usr/local/go; \
+    ln -sf /usr/local/go1.24/bin/go /usr/local/bin/go
+
 COPY install.sh /usr/local/bin/
 RUN sed -i 's/\r$//' /usr/local/bin/install.sh && chmod +x /usr/local/bin/install.sh
 RUN /usr/local/bin/install.sh

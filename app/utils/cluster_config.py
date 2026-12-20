@@ -151,6 +151,10 @@ def parse_runtime(raw_version: Optional[str], bot_dir: Optional[Path] = None, ru
     e.g. ('python', '3.12', 'Python 3.12') or ('node', '22', 'Node.js 22')
     """
     raw = str(raw_version or "").strip()
+    if re.match(r"^(go|golang)([\s:\-_]|$)", raw, flags=re.IGNORECASE):
+        v = re.sub(r"^(go|golang)[\s:\-_]*", "", raw, flags=re.IGNORECASE).strip() or "1.24"
+        return "go", v, f"Go {v}"
+
     if raw.lower().startswith("node"):
         v = re.sub(r"^node[\s:\-_]*", "", raw, flags=re.IGNORECASE).strip() or "22"
         return "node", v, f"Node.js {v}"
@@ -175,11 +179,15 @@ def parse_runtime(raw_version: Optional[str], bot_dir: Optional[Path] = None, ru
         first_token = run_command.strip().split()[0].lower() if run_command.strip() else ""
         if first_token in ("node", "npm", "npx", "yarn", "pnpm") or first_token.endswith((".js", ".mjs", ".cjs", ".ts")):
             return "node", "22", "Node.js 22"
+        if first_token == "go" or first_token.endswith(".go"):
+            return "go", "1.24", "Go 1.24"
 
     # Auto-detect from files in repo if present
     if bot_dir and bot_dir.exists():
         if (bot_dir / "package.json").exists() and not (bot_dir / "requirements.txt").exists():
             return "node", "22", "Node.js 22"
+        if (bot_dir / "go.mod").exists() and not (bot_dir / "requirements.txt").exists():
+            return "go", "1.24", "Go 1.24"
 
     default_py = sys.version.split()[0] if sys.version else "3.10"
     short_py = '.'.join(default_py.split('.')[:2])
@@ -227,6 +235,7 @@ def get_configured_clusters() -> list:
                     "runtime_display": r_display,
                     "python_version": r_ver if runtime == "python" else None,
                     "node_version": r_ver if runtime == "node" else None,
+                    "go_version": r_ver if runtime == "go" else None,
                     "cron": cron,
                     "source": "env" if (slot not in file_slots and slot in os.environ) else "file",
                     "dir_exists": bot_dir.exists(),
@@ -303,8 +312,8 @@ def get_next_available_slot() -> str:
 
 def save_cluster_to_env(slot: str, bot_data: dict) -> bool:
     """Write or update a CLUSTER_XX entry in cluster.env."""
-    runtime = bot_data.get("runtime") or ("node" if str(bot_data.get("python_version") or "").startswith("node") or bot_data.get("node_version") else "python")
-    run_cmd = bot_data.get("run_command") or ("index.js" if runtime == "node" else "bot.py")
+    runtime = bot_data.get("runtime") or ("go" if bot_data.get("go_version") else "node" if str(bot_data.get("python_version") or "").startswith("node") or bot_data.get("node_version") else "python")
+    run_cmd = bot_data.get("run_command") or ("index.js" if runtime == "node" else "." if runtime == "go" else "bot.py")
 
     raw_array = [
         bot_data.get("bot_name", "bot01"),
@@ -318,6 +327,9 @@ def save_cluster_to_env(slot: str, bot_data: dict) -> bool:
         n_ver = bot_data.get("node_version") or bot_data.get("runtime_version") or "22"
         saved_ver = f"node:{n_ver}" if not str(n_ver).startswith("node:") else n_ver
         raw_array.append(saved_ver)
+    elif runtime == "go":
+        g_ver = str(bot_data.get("go_version") or bot_data.get("runtime_version") or "1.24")
+        raw_array.append(g_ver if g_ver.startswith("go:") else f"go:{g_ver}")
     elif bot_data.get("python_version") or bot_data.get("runtime_version"):
         raw_array.append(bot_data.get("python_version") or bot_data.get("runtime_version"))
 
